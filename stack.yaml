@@ -1,11 +1,6 @@
-resolver: lts-18.28
+resolver: lts-20.26
 packages:
   - '.'
 
-
 extra-deps:
-- haddock-api-2.24.2
-
-
-
-
+- haddock-api-2.29.1
