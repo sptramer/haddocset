@@ -2,10 +2,5 @@ resolver: lts-18.28
 packages:
   - '.'
 
-
 extra-deps:
 - haddock-api-2.24.2
-
-
-
-
