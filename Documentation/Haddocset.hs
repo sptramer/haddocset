@@ -18,10 +18,6 @@ module Documentation.Haddocset
   , haddockIndex
   ) where
 
-
-
-
-
 import           Control.Monad.Catch
 import           Control.Monad
 import           Control.Monad.Trans.Resource
@@ -47,15 +43,9 @@ import qualified Data.Text.Encoding                as T
 import           Text.HTML.TagSoup                 as Ts
 import           Text.HTML.TagSoup.Match           as Ts
 
-
-
-
 import           Distribution.InstalledPackageInfo
 import           Distribution.Package  hiding (Module)
 import           Distribution.Pretty (prettyShow)
-
-
-
 
 import           Distribution.Text                 (display, simpleParse)
 
@@ -124,41 +114,17 @@ readDocInfoFile pifile = doesDirectoryExist pifile >>= \isDir ->
     if isDir
     then filter ((== ".haddock") . takeExtension) <$> listDirectory pifile >>= \hdc -> case hdc of
         []       -> return Nothing
-
-        hs@(h:_) -> readInterfaceFile freshNameCache h False >>= \ei -> case ei of
-
-
-
+        hs@(h:_) -> freshNameCache >>= \cache -> readInterfaceFile cache h False >>= \ei -> case ei of
             Left _     -> return Nothing
-            Right (InterfaceFile _ (intf:_)) -> do
-
+            Right (InterfaceFile _ _ (intf:_)) -> do
                 let rPkg = simpleParse . Ghc.unitIdString . Ghc.moduleUnitId $ instMod intf :: Maybe PackageId
-
-
-
-
-
-
-
                 case rPkg of
-
                     Nothing -> return Nothing
                     Just pkg ->
                         return . Just $ DocInfo pkg hs [collapse pifile] True
-
-
-
-
-
-
     else do
-
         result <- parseInstalledPackageInfo <$> BS.readFile pifile
-
-
-
         return $ case result of
-
             Left _ -> Nothing
             Right (_, a)
                 | null (haddockHTMLs a)      -> Nothing
@@ -169,21 +135,6 @@ readDocInfoFile pifile = doesDirectoryExist pifile >>= \isDir ->
                         (map expandPkgRoot (haddockInterfaces a))
                         (map expandPkgRoot (haddockHTMLs a))
                         (exposed a)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   where
     -- drop the package.conf directory: pkgroot/package.conf.d/foo.conf -> pkgroot
     pkgroot = takeDirectory . takeDirectory $ pifile
@@ -311,11 +262,7 @@ moduleProvider iFile =
     mapM_ sub $ diInterfaces iFile
   where
     sub file = do
-
-        rd <- liftIO $ readInterfaceFile freshNameCache file False
-
-
-
+        rd <- liftIO $ freshNameCache >>= \cache -> readInterfaceFile cache file False
         case rd of
             Left _ -> return ()
             Right (ifInstalledIfaces -> iIntrf) -> do
@@ -457,12 +404,8 @@ addSinglePackage quiet resolution docDir haddockDir idx iFile =
         | otherwise               = ioError ioe
 
 
-data AddException
-    = AlreadyExists PackageId
-  deriving (Typeable)
-
+newtype AddException = AlreadyExists PackageId deriving (Typeable)
 instance Exception AddException
-
 instance Show AddException where
     show (AlreadyExists pkg) =
         "Failed to write documentation for " ++ display pkg ++ ". " ++
