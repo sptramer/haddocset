@@ -1,6 +1,8 @@
-resolver: lts-20.26
+resolver: lts-22.44
 packages:
   - '.'
 
+# haddock-api-2.29.1 has incompatible out of the box requirements
+# (GHC 9.6, base ^>=4.16.0) and cannot be used
 extra-deps:
-- haddock-api-2.29.1
+- haddock-api-2.29.0
