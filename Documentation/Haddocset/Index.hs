@@ -1,6 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes        #-}
 {-# LANGUAGE RecordWildCards   #-}
+
 module Documentation.Haddocset.Index
     ( SearchIndex
     , ReadWrite
@@ -104,5 +105,5 @@ insertStmt =
 
 
 -- | A sink to write index entries.
-sinkEntries :: SearchIndex ReadWrite -> C.Consumer IndexEntry IO ()
+sinkEntries :: SearchIndex ReadWrite -> C.ConduitT IndexEntry o IO ()
 sinkEntries searchIndex = CL.mapM_ (insert searchIndex)

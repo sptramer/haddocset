@@ -3,6 +3,7 @@
 {-# LANGUAGE TupleSections      #-}
 {-# LANGUAGE ViewPatterns       #-}
 {-# LANGUAGE DeriveDataTypeable #-}
+{-# LANGUAGE LambdaCase         #-}
 
 module Documentation.Haddocset
   ( globalPackageDirectories
@@ -92,7 +93,7 @@ globalPackageDirectories hcPkg = do
     forM ds $ \d -> doesDirectoryExist d >>= \isDir -> return $
         if isDir
         then d
-        else (takeDirectory d)
+        else takeDirectory d
   where
     isPkgDBLine ""      = False
     isPkgDBLine (' ':_) = False
@@ -112,9 +113,9 @@ data DocInfo = DocInfo
 readDocInfoFile :: FilePath -> IO (Maybe DocInfo)
 readDocInfoFile pifile = doesDirectoryExist pifile >>= \isDir ->
     if isDir
-    then filter ((== ".haddock") . takeExtension) <$> listDirectory pifile >>= \hdc -> case hdc of
+    then filter ((== ".haddock") . takeExtension) <$> listDirectory pifile >>= \case
         []       -> return Nothing
-        hs@(h:_) -> freshNameCache >>= \cache -> readInterfaceFile cache h False >>= \ei -> case ei of
+        hs@(h:_) -> freshNameCache >>= \cache -> readInterfaceFile cache h False >>= \case
             Left _     -> return Nothing
             Right (InterfaceFile _ _ (intf:_)) -> do
                 let rPkg = simpleParse . Ghc.unitIdString . Ghc.moduleUnitId $ instMod intf :: Maybe PackageId
@@ -122,6 +123,7 @@ readDocInfoFile pifile = doesDirectoryExist pifile >>= \isDir ->
                     Nothing -> return Nothing
                     Just pkg ->
                         return . Just $ DocInfo pkg hs [collapse pifile] True
+            Right _ -> undefined
     else do
         result <- parseInstalledPackageInfo <$> BS.readFile pifile
         return $ case result of
@@ -171,7 +173,7 @@ copyHtml doc dst = do
                     , ("name", T.concat ["//apple_ref/cpp/", t, "/", T.decodeUtf8 . urlEncode True $ T.encodeUtf8 n])
                     ]
                 , Ts.TagClose "a"
-                ]) (anchorName =<< lookup "name" as) $
+                ]) (anchorName =<< lookup "name" as)
             [tag]
       | otherwise = [tag]
     addAnchor tag@(Ts.TagOpen "html" _) =
@@ -196,7 +198,7 @@ copyHtml doc dst = do
         | otherwise -> ("Function",) <$> unescape (a:as)
       _ -> Nothing
 
-    hasClass c = maybe False (any (c ==) . T.words) . lookup "class"
+    hasClass c = maybe False (elem c . T.words) . lookup "class"
 
     getAttr (TagOpen _ a) = a
     getAttr _             = error "copyHtml: call attr to !TagOpen."
@@ -206,7 +208,7 @@ copyHtml doc dst = do
         let file    = takeFileName p
             isSrc   = "src" `elem` splitDirectories (parent p)
             srcNize = if isSrc then ("src" </>) else id
-            pkgs    = filter packageLike . reverse $ splitDirectories (parent p)
+            pkgs    = (reverse . filter packageLike) $ splitDirectories (parent p)
         in case pkgs of
             []    -> file
             pkg:_ -> ".." </> pkg </> srcNize file
@@ -227,7 +229,7 @@ docAbsolute :: DocFile -> FilePath
 docAbsolute doc = docBaseDir doc </> docRationalDir doc
 
 copyDocument :: (MonadThrow m, MonadIO m) => FilePath
-             -> Consumer DocFile m ()
+             -> ConduitT DocFile o m ()
 copyDocument docdir = awaitForever $ \doc -> do
     let full = docAbsolute doc
         dst = docdir
@@ -241,11 +243,11 @@ copyDocument docdir = awaitForever $ \doc -> do
         ".haddock" -> return ()
         _          -> liftIO $ copyFile full dst
 
-docFiles :: (MonadIO m, MonadResource m) => PackageId -> [FilePath] -> Producer m DocFile
+docFiles :: (MonadIO m, MonadResource m) => PackageId -> [FilePath] -> ConduitT i DocFile m ()
 docFiles sourcePackageId haddockHTMLs =
     forM_ haddockHTMLs $ \dir ->
         sourceDirectoryDeep False dir
-        =$= awaitForever
+        .| awaitForever
             (\f -> yield
                 $ DocFile sourcePackageId dir
                 $ fromMaybe (error $ "Prefix mismatch: " ++ show (dir, f))
@@ -257,7 +259,7 @@ data Provider
     | Module   PackageId Ghc.Module
     | Function PackageId Ghc.Module Ghc.Name
 
-moduleProvider :: MonadIO m => DocInfo -> Producer m Provider
+moduleProvider :: MonadIO m => DocInfo -> ConduitT i Provider m ()
 moduleProvider iFile =
     mapM_ sub $ diInterfaces iFile
   where
@@ -272,27 +274,27 @@ moduleProvider iFile =
                 forM_ iIntrf $ \i -> do
                     let modn = instMod i
                         fs   = instVisibleExports i
-                    when (OptHide `notElem` instOptions i) $ do
+                    unless (elem OptHide (instOptions i)) $ do
                         yield $ Module pkg modn
                         mapM_ (yield . Function pkg modn) fs
 
-moduleNmaeUrl :: String -> String
-moduleNmaeUrl = map dot2Dash
+moduleNameUrl :: String -> String
+moduleNameUrl = map dot2Dash
   where dot2Dash '.'  = '-'
         dot2Dash c    = c
 
 progress :: MonadIO m => Bool -> Int -> Char -> ConduitM o o m ()
 progress cr u c = sub 1
   where
-    sub n = await >>= \mbi -> case mbi of
+    sub n = await >>= \case
         Nothing -> when cr $ liftIO (hPutChar stderr '\n' >> hFlush stderr)
         Just i  -> do
             when (n `mod` u == 0) $ liftIO (hPutChar stderr c >> hFlush stderr)
             yield i
             sub (succ n)
 
-providerToEntry :: FilePath -> Conduit Provider IO IndexEntry
-providerToEntry hdir = awaitForever $ \provider -> case provider of
+providerToEntry :: FilePath -> ConduitT Provider IndexEntry IO ()
+providerToEntry hdir = awaitForever $ \case
     Haddock p h -> liftIO $
         copyFile h (hdir </> display p <.> "haddock")
     Package pkg ->
@@ -328,7 +330,7 @@ providerToEntry hdir = awaitForever $ \provider -> case provider of
             }
 
   where
-    moduleNameURL = moduleNmaeUrl . Ghc.moduleNameString . Ghc.moduleName
+    moduleNameURL = moduleNameUrl . Ghc.moduleNameString . Ghc.moduleName
 
     specialChars  = "!&|+$%(,)*<>-/=#^\\?" :: String
     escapeSpecial = concatMap (\c -> if c `elem` specialChars then '-': show (fromEnum c) ++ "-" else [c])
@@ -389,15 +391,17 @@ addSinglePackage quiet resolution docDir haddockDir idx iFile =
         hFlush stdout
 
         runResourceT $
-          docFiles (diPackageId iFile) (diHTMLs iFile)
-            $$ (if quiet then id else (progress False  10 '.' =$))
+          runConduit $
+            docFiles (diPackageId iFile) (diHTMLs iFile)
+                .| (if quiet then id else (progress False  10 '.' .|))
                (copyDocument docDir)
 
         withReadWrite idx $ \idx' ->
-            moduleProvider iFile
-                $= providerToEntry haddockDir
-                $$ (if quiet then id else (progress True  100 '*' =$))
-                   (sinkEntries idx')
+            runConduit $
+                moduleProvider iFile
+                    .| providerToEntry haddockDir
+                    .| (if quiet then id else (progress True  100 '*' .|))
+                       (sinkEntries idx')
 
     handler ioe
         | isDoesNotExistError ioe = putStr "Error: " >> print   ioe

@@ -1,13 +1,12 @@
 {-# LANGUAGE NamedFieldPuns    #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE Rank2Types        #-}
-{-# LANGUAGE TupleSections     #-}
+{-# LANGUAGE LambdaCase        #-}
 
 module Main ( main ) where
 
 import           Control.Applicative
 import           Control.Monad
-import           Data.Foldable             (asum)
 
 import           System.FilePath
 import           System.Directory
@@ -66,7 +65,7 @@ addCommand o resolution =
         go idx i `catchIOError` handler
     haddockIndex (optHaddockDir o) (optDocumentsDir o)
   where
-    go idx p = readDocInfoFile p >>= \mbIFile -> case mbIFile of
+    go idx p = readDocInfoFile p >>= \case
         Nothing    -> return ()
         Just iFile -> addSinglePackage (optQuiet o) resolution (optDocumentsDir o) (optHaddockDir o) idx iFile
     handler ioe
